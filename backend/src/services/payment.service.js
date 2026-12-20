@@ -447,13 +447,14 @@ export class PaymentService {
       
       // Get overall statistics
       const totalQuery = `
-        SELECT 
+        SELECT
           COUNT(*) as totalCount,
-          COALESCE(SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END), 0) as totalCompletedAmount,
-          COUNT(CASE WHEN status = 'completed' THEN 1 END) as completedCount,
-          COUNT(CASE WHEN status != 'completed' THEN 1 END) as pendingCount,
-          COALESCE(SUM(CASE WHEN status != 'completed' THEN amount ELSE 0 END), 0) as totalPendingAmount
-        FROM payments 
+          COALESCE(SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END), 0) as totalPaymentsAmount,
+          COALESCE(SUM(CASE WHEN status = 'completed' AND reconciled = 1 THEN amount ELSE 0 END), 0) as reconciledAmount,
+          COUNT(CASE WHEN status = 'completed' AND reconciled = 1 THEN 1 END) as reconciledCount,
+          COALESCE(SUM(CASE WHEN status = 'completed' AND reconciled = 0 THEN amount ELSE 0 END), 0) as unreconciledAmount,
+          COUNT(CASE WHEN status = 'completed' AND reconciled = 0 THEN 1 END) as unreconciledCount
+        FROM payments
         ${whereClause}
       `;
       
@@ -478,15 +479,15 @@ export class PaymentService {
       return {
         totalPayments: {
           count: totalStats.totalCount || 0,
-          amount: totalStats.totalCompletedAmount || 0
+          amount: totalStats.totalPaymentsAmount || 0
         },
         completed: {
-          count: totalStats.completedCount || 0,
-          amount: totalStats.totalCompletedAmount || 0
+          count: totalStats.reconciledCount || 0,
+          amount: totalStats.reconciledAmount || 0
         },
         pending: {
-          count: totalStats.pendingCount || 0,
-          amount: totalStats.totalPendingAmount || 0
+          count: totalStats.unreconciledCount || 0,
+          amount: totalStats.unreconciledAmount || 0
         },
         pendingInvoices: {
           count: pendingInvoicesStats.pendingInvoicesCount || 0,
@@ -517,11 +518,14 @@ export class PaymentService {
     let attempt = 0;
 
     while (attempt < maxRetries) {
+      // payment_number is UNIQUE at the DB level regardless of deleted_at
+      // (a soft-deleted payment still permanently occupies its number), so
+      // this must count deleted rows too - otherwise the counter keeps
+      // proposing the same already-taken number forever once one is deleted.
       const todayPaymentsQuery = `
         SELECT payment_number
         FROM payments
         WHERE payment_number LIKE ?
-          AND deleted_at IS NULL
         ORDER BY payment_number DESC
       `;
 

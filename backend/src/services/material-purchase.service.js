@@ -97,21 +97,92 @@ export class MaterialPurchaseService {
     return this.purchaseRepository.search(options);
   }
 
+  // Quantity and material changes move current_stock, so they're only safe
+  // while nothing has been consumed from this batch yet (remaining_quantity
+  // still equals quantity) - otherwise the consumed amount could end up
+  // exceeding the new quantity, or stay attributed to the wrong material.
   async updatePurchase(id, data) {
     const purchase = await this.purchaseRepository.findById(id);
     if (!purchase) throw new NotFoundError('Material purchase');
 
-    // Quantity/material changes would desync current_stock and any consumption
-    // already linked to this batch, so only non-stock-affecting fields are editable.
+    const hasConsumption = Number(purchase.remaining_quantity) !== Number(purchase.quantity);
+    const changingQuantity = data.quantity !== undefined && Number(data.quantity) !== Number(purchase.quantity);
+    const changingMaterial = data.material_id !== undefined && Number(data.material_id) !== Number(purchase.material_id);
+
+    if (hasConsumption && (changingQuantity || changingMaterial)) {
+      throw new ValidationError(
+        `Cannot change quantity or material: ${purchase.remaining_quantity} of ${purchase.quantity} is already consumed from this batch`
+      );
+    }
+
+    const newQuantity = changingQuantity ? Number(data.quantity) : Number(purchase.quantity);
+    if (!(newQuantity > 0)) {
+      throw new ValidationError('Quantity must be greater than zero');
+    }
+    const newMaterialId = changingMaterial ? Number(data.material_id) : purchase.material_id;
+    const newRate = data.rate !== undefined ? Number(data.rate) : Number(purchase.rate);
+
+    if (data.partner_id !== undefined) {
+      const partner = await this.partnerRepository.findById(data.partner_id);
+      if (!partner) throw new NotFoundError('Partner');
+    }
+    if (changingMaterial) {
+      const material = await this.materialRepository.findById(newMaterialId);
+      if (!material) throw new NotFoundError('Material');
+    }
+    if (data.job_id) {
+      const job = await this.jobRepository.findById(data.job_id);
+      if (!job) throw new NotFoundError('Job');
+    }
+
     const updateData = {};
+    if (data.partner_id !== undefined) updateData.partner_id = data.partner_id;
+    if (changingMaterial) updateData.material_id = newMaterialId;
+    if (changingQuantity) {
+      updateData.quantity = newQuantity;
+      // No consumption exists at this point (guarded above), so remaining
+      // always tracks the full new quantity.
+      updateData.remaining_quantity = newQuantity;
+    }
+    if (data.rate !== undefined) updateData.rate = newRate;
+    if (changingQuantity || data.rate !== undefined) {
+      updateData.total_amount = Number((newQuantity * newRate).toFixed(2));
+    }
+    if (data.purchase_date !== undefined) updateData.purchase_date = data.purchase_date;
     if (data.gsm !== undefined) updateData.gsm = data.gsm;
     if (data.size !== undefined) updateData.size = data.size;
     if (data.notes !== undefined) updateData.notes = data.notes;
     if (data.job_id !== undefined) updateData.job_id = data.job_id;
 
-    const updated = await this.purchaseRepository.update(id, updateData);
-    logger.info(`Material purchase updated: ${id}`);
-    return updated;
+    let transactionStarted = false;
+    try {
+      await this.db.exec('BEGIN IMMEDIATE;');
+      transactionStarted = true;
+
+      if (changingMaterial) {
+        await this.db.prepare('UPDATE materials SET current_stock = current_stock - ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(purchase.quantity, purchase.material_id);
+        await this.db.prepare('UPDATE materials SET current_stock = current_stock + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(newQuantity, newMaterialId);
+      } else if (changingQuantity) {
+        const delta = newQuantity - Number(purchase.quantity);
+        await this.db.prepare('UPDATE materials SET current_stock = current_stock + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(delta, purchase.material_id);
+      }
+
+      const updated = await this.purchaseRepository.update(id, updateData);
+
+      await this.db.exec('COMMIT;');
+      transactionStarted = false;
+
+      logger.info(`Material purchase updated: ${id}`);
+      return updated;
+    } catch (error) {
+      if (transactionStarted) {
+        try { await this.db.exec('ROLLBACK;'); } catch (rollbackError) {
+          logger.error('Failed to rollback material purchase update transaction:', rollbackError);
+        }
+      }
+      logger.error('Failed to update material purchase:', error);
+      throw error;
+    }
   }
 
   async deletePurchase(id) {

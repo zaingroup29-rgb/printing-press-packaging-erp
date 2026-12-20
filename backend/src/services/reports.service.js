@@ -234,6 +234,7 @@ export class ReportsService {
       SELECT COALESCE(SUM(e.amount), 0) as total_expenses
       FROM expenses e
       WHERE e.deleted_at IS NULL
+        AND e.status = 'approved'
         AND (? IS NULL OR DATE(e.expense_date) >= ?)
         AND (? IS NULL OR DATE(e.expense_date) <= ?)
     `;

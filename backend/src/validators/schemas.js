@@ -199,9 +199,14 @@ export const dieSchemas = {
   })
 };
 
+// A name made only of digits (e.g. "12345") isn't a valid business/person
+// name - require at least one letter somewhere in the string.
+const NAME_PATTERN = /[A-Za-z]/;
+
 export const partnerSchemas = {
   create: Joi.object({
-    name: Joi.string().max(255).required(),
+    name: Joi.string().max(255).pattern(NAME_PATTERN).required()
+      .messages({ 'string.pattern.base': 'Name must not be numbers only' }),
     partner_type: Joi.string().valid('material_vendor', 'outsourcing', 'both').optional(),
     phone: Joi.string().max(20).allow('', null).optional(),
     address: Joi.string().allow('', null).optional(),
@@ -211,7 +216,8 @@ export const partnerSchemas = {
   }),
 
   update: Joi.object({
-    name: Joi.string().max(255).optional(),
+    name: Joi.string().max(255).pattern(NAME_PATTERN).optional()
+      .messages({ 'string.pattern.base': 'Name must not be numbers only' }),
     partner_type: Joi.string().valid('material_vendor', 'outsourcing', 'both').optional(),
     phone: Joi.string().max(20).allow('', null).optional(),
     address: Joi.string().allow('', null).optional(),
@@ -223,24 +229,26 @@ export const partnerSchemas = {
 
 export const materialSchemas = {
   create: Joi.object({
-    name: Joi.string().max(255).required(),
+    name: Joi.string().max(255).pattern(NAME_PATTERN).required()
+      .messages({ 'string.pattern.base': 'Name must not be numbers only' }),
     category: Joi.string().valid('paper', 'sticker', 'ink', 'lamination', 'other').required(),
-    gsm: Joi.string().max(20).allow('', null).optional(),
-    size: Joi.string().max(50).allow('', null).optional(),
+    gsm: Joi.string().max(20).required(),
+    size: Joi.string().max(50).required(),
     unit: Joi.string().max(20).optional(),
-    reorder_level: Joi.number().min(0).optional(),
+    reorder_level: Joi.number().min(0).required(),
     current_stock: Joi.number().min(0).optional(),
     status: Joi.string().valid('active', 'inactive').optional(),
     notes: Joi.string().allow('', null).optional()
   }),
 
   update: Joi.object({
-    name: Joi.string().max(255).optional(),
+    name: Joi.string().max(255).pattern(NAME_PATTERN).optional()
+      .messages({ 'string.pattern.base': 'Name must not be numbers only' }),
     category: Joi.string().valid('paper', 'sticker', 'ink', 'lamination', 'other').optional(),
-    gsm: Joi.string().max(20).allow('', null).optional(),
-    size: Joi.string().max(50).allow('', null).optional(),
+    gsm: Joi.string().max(20).required(),
+    size: Joi.string().max(50).required(),
     unit: Joi.string().max(20).optional(),
-    reorder_level: Joi.number().min(0).optional(),
+    reorder_level: Joi.number().min(0).required(),
     status: Joi.string().valid('active', 'inactive').optional(),
     notes: Joi.string().allow('', null).optional()
   })
@@ -317,9 +325,14 @@ export const materialPurchaseSchemas = {
   }),
 
   update: Joi.object({
+    partner_id: Joi.number().integer().optional(),
+    material_id: Joi.number().integer().optional(),
     job_id: Joi.number().integer().allow(null).optional(),
     gsm: Joi.string().max(20).allow('', null).optional(),
     size: Joi.string().max(50).allow('', null).optional(),
+    quantity: Joi.number().positive().optional(),
+    rate: Joi.number().min(0).optional(),
+    purchase_date: Joi.date().optional(),
     notes: Joi.string().allow('', null).optional()
   })
 };
@@ -395,13 +408,21 @@ export const vendorPaymentSchemas = {
     notes: Joi.string().allow('', null).optional(),
     // Item 32: optionally settle a specific outsourced-work charge, so that
     // record can show its own payment history/balance.
-    outsourced_transaction_id: Joi.number().integer().allow(null).optional()
+    outsourced_transaction_id: Joi.number().integer().allow(null).optional(),
+    // SUG-01: optionally tie this payment to the material purchase it
+    // settles, so it's clear exactly what a vendor payment was for.
+    material_purchase_id: Joi.number().integer().allow(null).optional()
   }),
 
   update: Joi.object({
+    partner_id: Joi.number().integer().optional(),
+    amount: Joi.number().positive().optional(),
+    payment_date: Joi.date().optional(),
     payment_method: Joi.string().valid('cash', 'check', 'bank_transfer', 'credit_card', 'online', 'other').optional(),
     reference_number: Joi.string().max(100).allow('', null).optional(),
-    notes: Joi.string().allow('', null).optional()
+    notes: Joi.string().allow('', null).optional(),
+    outsourced_transaction_id: Joi.number().integer().allow(null).optional(),
+    material_purchase_id: Joi.number().integer().allow(null).optional()
   })
 };
 

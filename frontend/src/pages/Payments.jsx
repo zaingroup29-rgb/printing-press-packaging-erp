@@ -11,10 +11,16 @@ import { invoiceService } from '../services/invoiceService';
 import { customerService } from '../services/customerService';
 import { useToast } from '../components/ui/ToastProvider';
 import { useConfirm } from '../components/ui/ConfirmProvider';
+import { useAuthStore } from '../store/authStore';
+import { canMutate } from '../utils/permissions';
 
 const Payments = () => {
   const toast = useToast();
   const confirm = useConfirm();
+  const role = useAuthStore((s) => s.user?.role);
+  const canRecord = canMutate(role, ['admin', 'manager', 'accountant']);
+  const canDelete = canMutate(role);
+  const canReconcile = canMutate(role, ['admin', 'accountant']);
   const [searchTerm, setSearchTerm] = useState('');
   const [dateRange, setDateRange] = useState({
     startDate: '',
@@ -163,24 +169,6 @@ const Payments = () => {
     });
   }, [invoices]);
 
-  const pendingInvoicesSummary = useMemo(() => {
-    return (invoices || []).reduce(
-      (acc, inv) => {
-        const status = String(inv?.status || '').toLowerCase();
-        if (status === 'paid') return acc;
-
-        const due = getInvoiceDue(inv);
-        if (due <= 0) return acc;
-
-        return {
-          count: acc.count + 1,
-          amount: acc.amount + due
-        };
-      },
-      { count: 0, amount: 0 }
-    );
-  }, [invoices]);
-
   const filteredPayments = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     if (!term) return payments;
@@ -308,16 +296,18 @@ const Payments = () => {
           <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Payments & Ledger</h1>
           <p className="text-slate-600 dark:text-slate-400 mt-2">Record and reconcile customer payments</p>
         </div>
-        <Button
-          variant="primary"
-          size="lg"
-          className="flex items-center gap-2"
-          onClick={() => setShowAddModal(true)}
-          disabled={loading || isSubmitting}
-        >
-          <Plus size={20} />
-          Record Payment
-        </Button>
+        {canRecord && (
+          <Button
+            variant="primary"
+            size="lg"
+            className="flex items-center gap-2"
+            onClick={() => setShowAddModal(true)}
+            disabled={loading || isSubmitting}
+          >
+            <Plus size={20} />
+            Record Payment
+          </Button>
+        )}
       </motion.div>
 
       {/* Summary Cards */}
@@ -394,10 +384,10 @@ const Payments = () => {
               <div>
                 <p className="text-sm font-medium text-slate-600 dark:text-slate-400">Pending</p>
                 <p className="text-xl font-bold text-slate-900 dark:text-white">
-                  {formatPKR(pendingInvoicesSummary.amount)}
+                  {formatPKR(statistics?.pending?.amount || 0)}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {pendingInvoicesSummary.count} invoices pending
+                  {statistics?.pending?.count || 0} payments unreconciled
                 </p>
               </div>
             </div>
@@ -476,6 +466,7 @@ const Payments = () => {
               <tr>
                 <th className="table-header text-left">Payment</th>
                 <th className="table-header text-left">Invoice</th>
+                <th className="table-header text-left">Job</th>
                 <th className="table-header text-left">Customer</th>
                 <th className="table-header text-right">Amount</th>
                 <th className="table-header text-left">Method</th>
@@ -487,7 +478,7 @@ const Payments = () => {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" className="table-cell text-center py-8">
+                  <td colSpan="9" className="table-cell text-center py-8">
                     <div className="flex items-center justify-center">
                       <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin"></div>
                       <span className="ml-2 text-slate-600 dark:text-slate-400">Loading payments...</span>
@@ -496,7 +487,7 @@ const Payments = () => {
                 </tr>
               ) : filteredPayments.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="table-cell text-center py-8">
+                  <td colSpan="9" className="table-cell text-center py-8">
                     <p className="text-slate-600 dark:text-slate-400">No payments found</p>
                   </td>
                 </tr>
@@ -505,6 +496,7 @@ const Payments = () => {
                   const invoice = invoicesById.get(payment.invoiceId);
                   const customer = customersById.get(payment.customerId);
                   const invoiceNumber = invoice?.invoice_number || '-';
+                  const jobNumber = invoice?.job_number || '-';
                   const customerName = customer?.business_name || customer?.name || '-';
 
                   return (
@@ -522,6 +514,7 @@ const Payments = () => {
                         </div>
                       </td>
                       <td className="table-cell text-slate-600 dark:text-slate-400">{invoiceNumber}</td>
+                      <td className="table-cell text-slate-600 dark:text-slate-400">{jobNumber}</td>
                       <td className="table-cell text-slate-600 dark:text-slate-400">{customerName}</td>
                       <td className="table-cell text-right font-medium text-slate-900 dark:text-white">
                         {formatPKR(payment.amount)}
@@ -547,15 +540,19 @@ const Payments = () => {
                             </button>
                           }
                         >
-                          <DropdownItem
-                            onClick={() => handleReconcile(payment)}
-                            disabled={isSubmitting || payment.reconciled || payment.status !== 'completed'}
-                          >
-                            Reconcile
-                          </DropdownItem>
-                          <DropdownItem onClick={() => handleDelete(payment)} disabled={isSubmitting}>
-                            Delete
-                          </DropdownItem>
+                          {canReconcile && (
+                            <DropdownItem
+                              onClick={() => handleReconcile(payment)}
+                              disabled={isSubmitting || payment.reconciled || payment.status !== 'completed'}
+                            >
+                              Reconcile
+                            </DropdownItem>
+                          )}
+                          {canDelete && (
+                            <DropdownItem onClick={() => handleDelete(payment)} disabled={isSubmitting}>
+                              Delete
+                            </DropdownItem>
+                          )}
                         </Dropdown>
                       </td>
                     </motion.tr>

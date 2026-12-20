@@ -732,7 +732,13 @@ export class InvoiceService {
     logger.info(`Fetching customer for invoice ${invoice.invoice_number}, customer_id: ${invoice.customer_id}`);
     const customer = await this.customerRepository.findById(invoice.customer_id);
     logger.info(`Found customer:`, customer ? { id: customer.id, name: customer.name } : null);
-    
+
+    // A job links to the one invoice it was billed on (jobs.invoice_id) -
+    // surface that back on the invoice so payments can show which job they
+    // belong to (see BUG-11: payments were otherwise only traceable to a
+    // customer, not the specific job, when a customer has several).
+    const job = await this.jobRepository.findByInvoiceId(invoice.id);
+
     return {
       id: invoice.id,
       invoice_number: invoice.invoice_number,
@@ -744,6 +750,9 @@ export class InvoiceService {
         mobile: customer.mobile,
         phone: customer.phone
       } : null,
+      job_id: job ? job.id : null,
+      job_number: job ? job.job_number : null,
+      job_title: job ? job.title : null,
       invoice_date: invoice.invoice_date,
       due_date: invoice.due_date,
       sub_total: invoice.subtotal,
@@ -751,6 +760,7 @@ export class InvoiceService {
       tax_amount: invoice.tax_amount,
       grand_total: invoice.total_amount,
       amount_paid: invoice.amount_paid || 0,
+      amount_due: invoice.amount_due ?? Math.max(Number(invoice.total_amount || 0) - Number(invoice.amount_paid || 0), 0),
       status: invoice.payment_status,
       notes: invoice.notes,
       created_at: invoice.created_at,

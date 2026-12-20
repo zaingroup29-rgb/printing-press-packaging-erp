@@ -6,6 +6,8 @@ import Input from './ui/Input';
 import Modal from './ui/Modal';
 import Select from './ui/Select';
 import { sanitizeNameInput, sanitizePhoneInput } from '../utils/inputSanitize';
+import { useAuthStore } from '../store/authStore';
+import { canMutate } from '../utils/permissions';
 
 const RESTRICT_FILTERS = {
   name: sanitizeNameInput,
@@ -77,10 +79,13 @@ const formatFieldValue = (field, value, dynamicOptions) => {
   return String(value);
 };
 
-const EntityManager = ({ title, service, fields, columns }) => {
+const EntityManager = ({ title, service, fields, columns, allowedRoles }) => {
+  const role = useAuthStore((s) => s.user?.role);
+  const canEdit = canMutate(role, allowedRoles);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [formError, setFormError] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(buildInitialForm(fields));
@@ -123,19 +128,42 @@ const EntityManager = ({ title, service, fields, columns }) => {
   const openCreate = () => {
     setEditing(null);
     setForm(buildInitialForm(fields));
+    setFormError('');
     setShowModal(true);
   };
 
   const openEdit = (item) => {
     setEditing(item);
-    setForm(fields.reduce((acc, f) => ({ ...acc, [f.name]: item[f.name] ?? fieldDefault(f) }), {}));
+    setForm(fields.reduce((acc, f) => {
+      const raw = item[f.name] ?? fieldDefault(f);
+      return { ...acc, [f.name]: f.type === 'checkbox' ? !!raw : raw };
+    }, {}));
+    setFormError('');
     setShowModal(true);
   };
 
+  const validateForm = () => {
+    for (const f of fields) {
+      const value = form[f.name];
+      if (f.required && f.type !== 'checkbox' && (value === '' || value === null || value === undefined)) {
+        return `${f.label} is required`;
+      }
+      if (f.rejectNumericOnly && typeof value === 'string' && value.trim() && /^\d+$/.test(value.trim())) {
+        return `${f.label} must not be numbers only`;
+      }
+    }
+    return null;
+  };
+
   const handleSave = async () => {
+    const validationError = validateForm();
+    if (validationError) {
+      setFormError(validationError);
+      return;
+    }
     try {
       setSaving(true);
-      setError('');
+      setFormError('');
       const payload = { ...form };
       fields.forEach((f) => {
         if (f.type === 'number' && payload[f.name] !== '') {
@@ -151,7 +179,7 @@ const EntityManager = ({ title, service, fields, columns }) => {
       fetchItems();
     } catch (err) {
       console.error(`Failed to save:`, err);
-      setError(err?.response?.data?.message || 'Failed to save');
+      setFormError(err?.response?.data?.message || 'Failed to save');
     } finally {
       setSaving(false);
     }
@@ -172,9 +200,11 @@ const EntityManager = ({ title, service, fields, columns }) => {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <p className="text-sm text-slate-600 dark:text-slate-400">{items.length} {title.toLowerCase()}</p>
-        <Button variant="primary" size="sm" onClick={openCreate} className="flex items-center gap-2">
-          <Plus size={16} /> Add {title.replace(/s$/, '')}
-        </Button>
+        {canEdit && (
+          <Button variant="primary" size="sm" onClick={openCreate} className="flex items-center gap-2">
+            <Plus size={16} /> Add {title.replace(/s$/, '')}
+          </Button>
+        )}
       </div>
 
       {error && (
@@ -226,12 +256,16 @@ const EntityManager = ({ title, service, fields, columns }) => {
                         <button onClick={() => setViewing(item)} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg" title="View">
                           <Eye size={16} className="text-slate-600 dark:text-slate-400" />
                         </button>
-                        <button onClick={() => openEdit(item)} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg" title="Edit">
-                          <Edit2 size={16} className="text-blue-600 dark:text-blue-400" />
-                        </button>
-                        <button onClick={() => setDeleteTarget(item)} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg" title="Delete">
-                          <Trash2 size={16} className="text-red-600 dark:text-red-400" />
-                        </button>
+                        {canEdit && (
+                          <>
+                            <button onClick={() => openEdit(item)} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg" title="Edit">
+                              <Edit2 size={16} className="text-blue-600 dark:text-blue-400" />
+                            </button>
+                            <button onClick={() => setDeleteTarget(item)} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg" title="Delete">
+                              <Trash2 size={16} className="text-red-600 dark:text-red-400" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </motion.tr>
@@ -254,6 +288,11 @@ const EntityManager = ({ title, service, fields, columns }) => {
               {renderField(f, form[f.name], (v) => setForm({ ...form, [f.name]: v }), dynamicOptions)}
             </div>
           ))}
+          {formError && (
+            <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 px-4 py-2 rounded-lg text-sm">
+              {formError}
+            </div>
+          )}
           <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 dark:border-slate-700 sm:flex-row sm:justify-end">
             <Button variant="secondary" onClick={() => setShowModal(false)} className="w-full sm:w-auto">Cancel</Button>
             <Button variant="primary" onClick={handleSave} disabled={saving} className="w-full sm:w-auto">

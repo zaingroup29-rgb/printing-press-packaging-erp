@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 // Invoices component - JSX syntax verified
 import { motion } from 'framer-motion';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Plus, Search, MoreVertical, Eye, X, Edit, Trash2, FileText, Package, Calculator, Printer, Building2, Users, ShoppingCart, CreditCard, DollarSign, CheckCircle, Calendar, Filter, TrendingUp, AlertCircle, BarChart2 } from 'lucide-react';
+import { Plus, Search, MoreVertical, Eye, X, Edit, Trash2, FileText, Package, Calculator, Printer, Building2, Users, ShoppingCart, CreditCard, DollarSign, CheckCircle, Calendar, Filter, TrendingUp, AlertCircle, BarChart2, Clock } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Select from '../components/ui/Select';
@@ -23,12 +23,16 @@ import invoiceHeader2Css from '../styles/InvoiceHeader2.css?raw';
 import invoiceHeader3Css from '../styles/InvoiceHeader3.css?raw';
 import { useToast } from '../components/ui/ToastProvider';
 import { useConfirm } from '../components/ui/ConfirmProvider';
+import { useAuthStore } from '../store/authStore';
+import { canMutate } from '../utils/permissions';
 
 const Invoices = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
+  const role = useAuthStore((s) => s.user?.role);
+  const canEdit = canMutate(role);
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(20);
@@ -192,6 +196,33 @@ const Invoices = () => {
     }
   };
 
+  const getStatusBadgeColor = (status) => {
+    const colors = {
+      'Paid': 'badge-success',
+      'Unpaid': 'badge-danger',
+      'Partial': 'badge-warning'
+    };
+    return colors[status] || 'badge-primary';
+  };
+
+  const getStatusLabel = (status) => {
+    return status || 'Unknown';
+  };
+
+  // Real invoices track payment progress on `payment_status`
+  // ('unpaid'/'partially_paid'/'paid') - `status` is a separate workflow
+  // field that only ever flips to 'paid', never 'partially_paid', so reading
+  // it for display always under-reports partial payments. Session-only
+  // temporary invoices never got a payment_status, so they fall back to
+  // their own (already Title-Case) `status`.
+  const getInvoicePaymentLabel = (invoice) => {
+    const raw = invoice?.payment_status || invoice?.status || 'unpaid';
+    const normalized = String(raw).toLowerCase();
+    if (normalized === 'paid') return 'Paid';
+    if (normalized === 'partially_paid' || normalized === 'partial') return 'Partial';
+    return 'Unpaid';
+  };
+
   const filteredInvoices = invoices.filter(inv => {
     // Text search
     const matchesSearch = !searchTerm ||
@@ -211,9 +242,11 @@ const Invoices = () => {
     // Status filter
     let matchesStatus = true;
     if (statusFilter === 'paid') {
-      matchesStatus = inv.payment_status === 'paid' || inv.status === 'paid';
+      matchesStatus = getInvoicePaymentLabel(inv) === 'Paid';
+    } else if (statusFilter === 'partial') {
+      matchesStatus = getInvoicePaymentLabel(inv) === 'Partial';
     } else if (statusFilter === 'unpaid') {
-      matchesStatus = inv.payment_status !== 'paid' && inv.status !== 'paid';
+      matchesStatus = getInvoicePaymentLabel(inv) === 'Unpaid';
     }
 
     return matchesSearch && matchesDate && matchesStatus;
@@ -230,10 +263,15 @@ const Invoices = () => {
 
   const statsTotal = statsInvoices.length;
   const statsTotalAmount = statsInvoices.reduce((s, inv) => s + Number(inv.grand_total || inv.total_amount || 0), 0);
-  const statsPaidCount = statsInvoices.filter(inv => inv.payment_status === 'paid' || inv.status === 'paid').length;
-  const statsPaidAmount = statsInvoices.filter(inv => inv.payment_status === 'paid' || inv.status === 'paid').reduce((s, inv) => s + Number(inv.grand_total || inv.total_amount || 0), 0);
-  const statsUnpaidCount = statsInvoices.filter(inv => inv.payment_status !== 'paid' && inv.status !== 'paid').length;
-  const statsUnpaidAmount = statsInvoices.filter(inv => inv.payment_status !== 'paid' && inv.status !== 'paid').reduce((s, inv) => s + Number(inv.amount_due || Math.max((inv.grand_total || inv.total_amount || 0) - (inv.amount_paid || 0), 0)), 0);
+  const statsPaidInvoices = statsInvoices.filter(inv => getInvoicePaymentLabel(inv) === 'Paid');
+  const statsPaidCount = statsPaidInvoices.length;
+  const statsPaidAmount = statsPaidInvoices.reduce((s, inv) => s + Number(inv.grand_total || inv.total_amount || 0), 0);
+  const statsPartialInvoices = statsInvoices.filter(inv => getInvoicePaymentLabel(inv) === 'Partial');
+  const statsPartialCount = statsPartialInvoices.length;
+  const statsPartialAmount = statsPartialInvoices.reduce((s, inv) => s + Number(inv.amount_due || Math.max((inv.grand_total || inv.total_amount || 0) - (inv.amount_paid || 0), 0)), 0);
+  const statsUnpaidInvoices = statsInvoices.filter(inv => getInvoicePaymentLabel(inv) === 'Unpaid');
+  const statsUnpaidCount = statsUnpaidInvoices.length;
+  const statsUnpaidAmount = statsUnpaidInvoices.reduce((s, inv) => s + Number(inv.amount_due || Math.max((inv.grand_total || inv.total_amount || 0) - (inv.amount_paid || 0), 0)), 0);
 
   const totalPages = Math.ceil(filteredInvoices.length / itemsPerPage) || 1;
   const indexOfLastItem = currentPage * itemsPerPage;
@@ -406,19 +444,6 @@ const Invoices = () => {
   const calculateGrandTotal = () => {
     const subTotal = calculateSubTotal();
     return subTotal - calculateDiscountAmount() + calculateTaxAmount();
-  };
-
-  const getStatusBadgeColor = (status) => {
-    const colors = {
-      'Paid': 'badge-success',
-      'Unpaid': 'badge-danger',
-      'Partial': 'badge-warning'
-    };
-    return colors[status] || 'badge-primary';
-  };
-
-  const getStatusLabel = (status) => {
-    return status || 'Unknown';
   };
 
   // Action handlers
@@ -802,10 +827,10 @@ const Invoices = () => {
           due_date: fullInvoice.due_date ? new Date(fullInvoice.due_date).toISOString().split('T')[0] : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
           discount_percent: invoiceDiscountPercent(fullInvoice),
           tax_percent: invoiceTaxPercent(fullInvoice),
-          status: fullInvoice.status || 'Unpaid',
+          status: getInvoicePaymentLabel(fullInvoice),
           notes: fullInvoice.notes || '',
-          items: (fullInvoice.items && Array.isArray(fullInvoice.items) && fullInvoice.items.length > 0) 
-            ? fullInvoice.items 
+          items: (fullInvoice.items && Array.isArray(fullInvoice.items) && fullInvoice.items.length > 0)
+            ? fullInvoice.items
             : [{ description: '', quantity: 1, unit_price: 0 }]
         };
 	      } else if (normalizedInvoiceType === 'business') {
@@ -819,10 +844,10 @@ const Invoices = () => {
           due_date: fullInvoice.due_date ? new Date(fullInvoice.due_date).toISOString().split('T')[0] : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
           discount_percent: invoiceDiscountPercent(fullInvoice),
           tax_percent: invoiceTaxPercent(fullInvoice),
-          status: fullInvoice.status === 'paid' ? 'Paid' : fullInvoice.status === 'partially_paid' ? 'Partial' : 'Unpaid',
+          status: getInvoicePaymentLabel(fullInvoice),
           notes: fullInvoice.notes || '',
-          items: (fullInvoice.items && Array.isArray(fullInvoice.items) && fullInvoice.items.length > 0) 
-            ? fullInvoice.items 
+          items: (fullInvoice.items && Array.isArray(fullInvoice.items) && fullInvoice.items.length > 0)
+            ? fullInvoice.items
             : [{ description: '', quantity: 1, unit_price: 0 }]
         };
       } else {
@@ -836,10 +861,10 @@ const Invoices = () => {
           due_date: fullInvoice.due_date ? new Date(fullInvoice.due_date).toISOString().split('T')[0] : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
           discount_percent: invoiceDiscountPercent(fullInvoice),
           tax_percent: invoiceTaxPercent(fullInvoice),
-          status: fullInvoice.status === 'paid' ? 'Paid' : fullInvoice.status === 'partially_paid' ? 'Partial' : 'Unpaid',
+          status: getInvoicePaymentLabel(fullInvoice),
           notes: fullInvoice.notes || '',
-          items: (fullInvoice.items && Array.isArray(fullInvoice.items) && fullInvoice.items.length > 0) 
-            ? fullInvoice.items 
+          items: (fullInvoice.items && Array.isArray(fullInvoice.items) && fullInvoice.items.length > 0)
+            ? fullInvoice.items
             : [{ description: '', quantity: 1, unit_price: 0 }]
         };
       }
@@ -1198,7 +1223,7 @@ const Invoices = () => {
                   </div>
                   <div class="detail-row-header${styleNumber}">
                     <span class="detail-label-header${styleNumber}">Status:</span>
-                    <span class="status-badge-header${styleNumber} ${getStatusBadgeClass(invoice.status)}">${getStatusLabel(invoice.status)}</span>
+                    <span class="status-badge-header${styleNumber} ${getStatusBadgeClass(invoice.payment_status || invoice.status)}">${getStatusLabel(invoice.payment_status || invoice.status)}</span>
                   </div>
                 </div>
               </div>
@@ -1237,15 +1262,17 @@ const Invoices = () => {
           <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Invoices</h1>
           <p className="text-slate-600 dark:text-slate-400 mt-2">Create and manage customer invoices</p>
         </div>
-        <Button 
-          variant="primary" 
-          size="lg" 
-          className="flex items-center gap-2"
-          onClick={() => setShowAddModal(true)}
-        >
-          <Plus size={20} />
-          Create Invoice
-        </Button>
+        {canEdit && (
+          <Button
+            variant="primary"
+            size="lg"
+            className="flex items-center gap-2"
+            onClick={() => setShowAddModal(true)}
+          >
+            <Plus size={20} />
+            Create Invoice
+          </Button>
+        )}
       </motion.div>
 
       {/* Stats Cards */}
@@ -1253,83 +1280,105 @@ const Invoices = () => {
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35 }}
-        className="grid grid-cols-1 sm:grid-cols-3 gap-4"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-3"
       >
         {/* Total Invoices */}
         <div
           onClick={() => { setStatusFilter('all'); setCurrentPage(1); }}
-          className={`relative overflow-hidden rounded-2xl p-5 cursor-pointer border-2 transition-all duration-200 ${
+          className={`relative overflow-hidden rounded-xl p-3 cursor-pointer border-2 transition-all duration-200 ${
             statusFilter === 'all'
-              ? 'border-primary-500 shadow-lg shadow-primary-100 dark:shadow-primary-900/30'
+              ? 'border-primary-500 shadow-md shadow-primary-100 dark:shadow-primary-900/30'
               : 'border-transparent hover:border-primary-200 dark:hover:border-primary-800'
           } bg-gradient-to-br from-indigo-500 via-purple-600 to-primary-700`}
         >
-          <div className="absolute top-0 right-0 w-24 h-24 bg-white/10 rounded-full -mt-6 -mr-6" />
-          <div className="absolute bottom-0 left-0 w-16 h-16 bg-white/10 rounded-full -mb-4 -ml-4" />
+          <div className="absolute top-0 right-0 w-16 h-16 bg-white/10 rounded-full -mt-4 -mr-4" />
           <div className="relative z-10">
-            <div className="flex items-center justify-between mb-3">
-              <div className="bg-white/20 rounded-xl p-2.5">
-                <BarChart2 size={22} className="text-white" />
+            <div className="flex items-center justify-between mb-2">
+              <div className="bg-white/20 rounded-lg p-1.5">
+                <BarChart2 size={16} className="text-white" />
               </div>
               {statusFilter === 'all' && (
-                <span className="text-xs font-semibold bg-white/30 text-white px-2.5 py-1 rounded-full">Active</span>
+                <span className="text-[10px] font-semibold bg-white/30 text-white px-2 py-0.5 rounded-full">Active</span>
               )}
             </div>
-            <p className="text-white/75 text-sm font-medium mb-1">Total Invoices</p>
-            <p className="text-white text-3xl font-extrabold tracking-tight">{statsTotal}</p>
-            <p className="text-white/80 text-sm font-semibold mt-1">{formatPKR(statsTotalAmount)}</p>
+            <p className="text-white/75 text-xs font-medium mb-0.5">Total Invoices</p>
+            <p className="text-white text-xl font-extrabold tracking-tight">{statsTotal}</p>
+            <p className="text-white/80 text-xs font-semibold mt-0.5">{formatPKR(statsTotalAmount)}</p>
           </div>
         </div>
 
         {/* Paid Invoices */}
         <div
           onClick={() => { setStatusFilter('paid'); setCurrentPage(1); }}
-          className={`relative overflow-hidden rounded-2xl p-5 cursor-pointer border-2 transition-all duration-200 ${
+          className={`relative overflow-hidden rounded-xl p-3 cursor-pointer border-2 transition-all duration-200 ${
             statusFilter === 'paid'
-              ? 'border-emerald-400 shadow-lg shadow-emerald-100 dark:shadow-emerald-900/30'
+              ? 'border-emerald-400 shadow-md shadow-emerald-100 dark:shadow-emerald-900/30'
               : 'border-transparent hover:border-emerald-200 dark:hover:border-emerald-800'
           } bg-gradient-to-br from-emerald-500 via-teal-500 to-green-600`}
         >
-          <div className="absolute top-0 right-0 w-24 h-24 bg-white/10 rounded-full -mt-6 -mr-6" />
-          <div className="absolute bottom-0 left-0 w-16 h-16 bg-white/10 rounded-full -mb-4 -ml-4" />
+          <div className="absolute top-0 right-0 w-16 h-16 bg-white/10 rounded-full -mt-4 -mr-4" />
           <div className="relative z-10">
-            <div className="flex items-center justify-between mb-3">
-              <div className="bg-white/20 rounded-xl p-2.5">
-                <CheckCircle size={22} className="text-white" />
+            <div className="flex items-center justify-between mb-2">
+              <div className="bg-white/20 rounded-lg p-1.5">
+                <CheckCircle size={16} className="text-white" />
               </div>
               {statusFilter === 'paid' && (
-                <span className="text-xs font-semibold bg-white/30 text-white px-2.5 py-1 rounded-full">Active</span>
+                <span className="text-[10px] font-semibold bg-white/30 text-white px-2 py-0.5 rounded-full">Active</span>
               )}
             </div>
-            <p className="text-white/75 text-sm font-medium mb-1">Paid Invoices</p>
-            <p className="text-white text-3xl font-extrabold tracking-tight">{statsPaidCount}</p>
-            <p className="text-white/80 text-sm font-semibold mt-1">{formatPKR(statsPaidAmount)}</p>
+            <p className="text-white/75 text-xs font-medium mb-0.5">Paid Invoices</p>
+            <p className="text-white text-xl font-extrabold tracking-tight">{statsPaidCount}</p>
+            <p className="text-white/80 text-xs font-semibold mt-0.5">{formatPKR(statsPaidAmount)}</p>
+          </div>
+        </div>
+
+        {/* Partially Paid Invoices */}
+        <div
+          onClick={() => { setStatusFilter('partial'); setCurrentPage(1); }}
+          className={`relative overflow-hidden rounded-xl p-3 cursor-pointer border-2 transition-all duration-200 ${
+            statusFilter === 'partial'
+              ? 'border-amber-400 shadow-md shadow-amber-100 dark:shadow-amber-900/30'
+              : 'border-transparent hover:border-amber-200 dark:hover:border-amber-800'
+          } bg-gradient-to-br from-amber-500 via-orange-500 to-yellow-600`}
+        >
+          <div className="absolute top-0 right-0 w-16 h-16 bg-white/10 rounded-full -mt-4 -mr-4" />
+          <div className="relative z-10">
+            <div className="flex items-center justify-between mb-2">
+              <div className="bg-white/20 rounded-lg p-1.5">
+                <Clock size={16} className="text-white" />
+              </div>
+              {statusFilter === 'partial' && (
+                <span className="text-[10px] font-semibold bg-white/30 text-white px-2 py-0.5 rounded-full">Active</span>
+              )}
+            </div>
+            <p className="text-white/75 text-xs font-medium mb-0.5">Partially Paid</p>
+            <p className="text-white text-xl font-extrabold tracking-tight">{statsPartialCount}</p>
+            <p className="text-white/80 text-xs font-semibold mt-0.5">{formatPKR(statsPartialAmount)}</p>
           </div>
         </div>
 
         {/* Unpaid Invoices */}
         <div
           onClick={() => { setStatusFilter('unpaid'); setCurrentPage(1); }}
-          className={`relative overflow-hidden rounded-2xl p-5 cursor-pointer border-2 transition-all duration-200 ${
+          className={`relative overflow-hidden rounded-xl p-3 cursor-pointer border-2 transition-all duration-200 ${
             statusFilter === 'unpaid'
-              ? 'border-rose-400 shadow-lg shadow-rose-100 dark:shadow-rose-900/30'
+              ? 'border-rose-400 shadow-md shadow-rose-100 dark:shadow-rose-900/30'
               : 'border-transparent hover:border-rose-200 dark:hover:border-rose-800'
           } bg-gradient-to-br from-rose-500 via-pink-600 to-red-600`}
         >
-          <div className="absolute top-0 right-0 w-24 h-24 bg-white/10 rounded-full -mt-6 -mr-6" />
-          <div className="absolute bottom-0 left-0 w-16 h-16 bg-white/10 rounded-full -mb-4 -ml-4" />
+          <div className="absolute top-0 right-0 w-16 h-16 bg-white/10 rounded-full -mt-4 -mr-4" />
           <div className="relative z-10">
-            <div className="flex items-center justify-between mb-3">
-              <div className="bg-white/20 rounded-xl p-2.5">
-                <AlertCircle size={22} className="text-white" />
+            <div className="flex items-center justify-between mb-2">
+              <div className="bg-white/20 rounded-lg p-1.5">
+                <AlertCircle size={16} className="text-white" />
               </div>
               {statusFilter === 'unpaid' && (
-                <span className="text-xs font-semibold bg-white/30 text-white px-2.5 py-1 rounded-full">Active</span>
+                <span className="text-[10px] font-semibold bg-white/30 text-white px-2 py-0.5 rounded-full">Active</span>
               )}
             </div>
-            <p className="text-white/75 text-sm font-medium mb-1">Unpaid Invoices</p>
-            <p className="text-white text-3xl font-extrabold tracking-tight">{statsUnpaidCount}</p>
-            <p className="text-white/80 text-sm font-semibold mt-1">{formatPKR(statsUnpaidAmount)}</p>
+            <p className="text-white/75 text-xs font-medium mb-0.5">Unpaid Invoices</p>
+            <p className="text-white text-xl font-extrabold tracking-tight">{statsUnpaidCount}</p>
+            <p className="text-white/80 text-xs font-semibold mt-0.5">{formatPKR(statsUnpaidAmount)}</p>
           </div>
         </div>
       </motion.div>
@@ -1461,8 +1510,8 @@ const Invoices = () => {
                       {new Date(invoice.due_date).toLocaleDateString()}
                     </td>
                     <td className="table-cell">
-                      <span className={`badge ${getStatusBadgeColor(invoice.status)}`}>
-                        {invoice.status || 'Unknown'}
+                      <span className={`badge ${getStatusBadgeColor(getInvoicePaymentLabel(invoice))}`}>
+                        {getInvoicePaymentLabel(invoice)}
                       </span>
                     </td>
                     <td className="table-cell text-center relative">
@@ -1499,20 +1548,24 @@ const Invoices = () => {
                                 <Eye size={16} />
                                 View Invoice
                               </button>
-                              <button
-                                className="w-full text-left px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300"
-                                onClick={() => handleEditInvoice(invoice)}
-                              >
-                                <Edit size={16} />
-                                Edit Invoice
-                              </button>
-                              <button
-                                className="w-full text-left px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 text-sm text-red-600 dark:text-red-400"
-                                onClick={() => handleDeleteInvoice(invoice)}
-                              >
-                                <Trash2 size={16} />
-                                Delete Invoice
-                              </button>
+                              {canEdit && (
+                                <button
+                                  className="w-full text-left px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300"
+                                  onClick={() => handleEditInvoice(invoice)}
+                                >
+                                  <Edit size={16} />
+                                  Edit Invoice
+                                </button>
+                              )}
+                              {canEdit && (
+                                <button
+                                  className="w-full text-left px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 text-sm text-red-600 dark:text-red-400"
+                                  onClick={() => handleDeleteInvoice(invoice)}
+                                >
+                                  <Trash2 size={16} />
+                                  Delete Invoice
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1945,10 +1998,10 @@ const Invoices = () => {
                       <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
                         Status
                       </label>
-                      <div className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white">
-                        {selectedInvoice && selectedInvoice.id
-                          ? (selectedInvoice.status === 'paid' ? 'Paid' : selectedInvoice.status === 'partially_paid' ? 'Partial' : 'Unpaid')
-                          : 'Unpaid'}
+                      <div className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-slate-100 dark:bg-slate-800">
+                        <span className={`badge ${getStatusBadgeColor(selectedInvoice && selectedInvoice.id ? getInvoicePaymentLabel(selectedInvoice) : 'Unpaid')}`}>
+                          {selectedInvoice && selectedInvoice.id ? getInvoicePaymentLabel(selectedInvoice) : 'Unpaid'}
+                        </span>
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                         Updates automatically when a payment is recorded via "Record Payment" on the invoice list.

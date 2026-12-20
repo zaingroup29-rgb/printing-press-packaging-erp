@@ -1,11 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { CheckCircle, X, AlertCircle, TrendingUp, FileText, ChevronDown, ChevronUp } from 'lucide-react';
+import { CheckCircle, X, AlertCircle, TrendingUp, FileText, ChevronDown, ChevronUp, Briefcase } from 'lucide-react';
 import Button from './ui/Button';
 import Select from './ui/Select';
 import { paymentService } from '../services/paymentService';
 import { customerService } from '../services/customerService';
 import { invoiceService } from '../services/invoiceService';
+import { jobService } from '../services/jobService';
 import { useToast } from './ui/ToastProvider';
 
 const PaymentModal = ({
@@ -18,8 +19,12 @@ const PaymentModal = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [customers, setCustomers] = useState([]);
   const [invoices, setInvoices] = useState([]);
+  const [invoicesById, setInvoicesById] = useState(new Map());
   const [loadingInvoices, setLoadingInvoices] = useState(false);
   const [showInvoiceBreakdown, setShowInvoiceBreakdown] = useState(false);
+  const [jobs, setJobs] = useState([]);
+  const [loadingJobs, setLoadingJobs] = useState(false);
+  const [showJobsBreakdown, setShowJobsBreakdown] = useState(false);
   const [formData, setFormData] = useState({
     customer_id: initialCustomerId || '',
     invoice_id: '',
@@ -50,6 +55,7 @@ const PaymentModal = ({
     const customerId = formData.customer_id;
     if (!customerId) {
       setInvoices([]);
+      setInvoicesById(new Map());
       return;
     }
     const fetchInvoices = async () => {
@@ -58,8 +64,13 @@ const PaymentModal = ({
         const res = await invoiceService.getAll({ limit: 500, offset: 0 });
         const allInvoices = res.data || [];
         const custId = parseInt(customerId, 10);
-        const customerInvoices = allInvoices.filter(inv => 
-          inv.customer_id === custId && 
+        const customerAllInvoices = allInvoices.filter(inv => inv.customer_id === custId);
+        // Kept unfiltered (includes already-paid invoices) so a job's
+        // linked invoice can still be looked up for display even when it's
+        // no longer "pending" (see SUG-03: jobs list shows every job, not
+        // just ones with money still owed).
+        setInvoicesById(new Map(customerAllInvoices.map((inv) => [inv.id, inv])));
+        const customerInvoices = customerAllInvoices.filter(inv =>
           inv.payment_status !== 'paid' &&
           Number(inv.amount_due || 0) > 0
         );
@@ -73,6 +84,28 @@ const PaymentModal = ({
       }
     };
     fetchInvoices();
+  }, [formData.customer_id]);
+
+  // Fetch the customer's jobs (SUG-03: let the user identify and pick the
+  // specific job they're paying for, not just an invoice number).
+  useEffect(() => {
+    const customerId = formData.customer_id;
+    if (!customerId) {
+      setJobs([]);
+      return;
+    }
+    const fetchJobs = async () => {
+      try {
+        setLoadingJobs(true);
+        const res = await jobService.getAll({ customerId, limit: 500, offset: 0 });
+        setJobs(res.data || []);
+      } catch (error) {
+        console.error('Failed to fetch jobs:', error);
+      } finally {
+        setLoadingJobs(false);
+      }
+    };
+    fetchJobs();
   }, [formData.customer_id]);
 
   const selectedCustomer = useMemo(() => 
@@ -143,6 +176,7 @@ const PaymentModal = ({
       amount: amountSuggestion
     }));
     setShowInvoiceBreakdown(false);
+    setShowJobsBreakdown(false);
   };
 
   const handleSubmitPayment = async () => {
@@ -218,7 +252,10 @@ const PaymentModal = ({
         notes: ''
       });
       setInvoices([]);
+      setInvoicesById(new Map());
       setShowInvoiceBreakdown(false);
+      setJobs([]);
+      setShowJobsBreakdown(false);
     }
   }, [isOpen, initialCustomerId]);
 
@@ -363,6 +400,11 @@ const PaymentModal = ({
                               <span className="text-slate-500 dark:text-slate-400 ml-1.5">
                                 {inv.invoice_date ? new Date(inv.invoice_date).toLocaleDateString() : ''}
                               </span>
+                              {inv.job_number && (
+                                <div className="text-slate-500 dark:text-slate-400">
+                                  Job: {inv.job_number}{inv.job_title ? ` — ${inv.job_title}` : ''}
+                                </div>
+                              )}
                             </div>
                             <div className="text-right">
                               <span className="text-amber-600 dark:text-amber-400 font-semibold">
@@ -400,6 +442,90 @@ const PaymentModal = ({
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Customer Jobs (SUG-03) - every job for this customer, so the
+              user can identify exactly which job a payment is for. A job
+              only has a balance once it's been invoiced (jobs carry no
+              price of their own - see jobs.invoice_id); picking a job with
+              money still owed selects its invoice, same as picking it from
+              the Pending Invoices list above. */}
+          {selectedCustomer && (
+            <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+              <button
+                onClick={() => setShowJobsBreakdown((v) => !v)}
+                className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Briefcase size={13} />
+                  {loadingJobs ? 'Loading jobs...' : `${jobs.length} Job${jobs.length !== 1 ? 's' : ''} for this customer`}
+                </span>
+                {showJobsBreakdown ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+
+              {showJobsBreakdown && !loadingJobs && (
+                <div className="px-3 pb-3 space-y-1.5 max-h-48 overflow-y-auto border-t border-slate-200 dark:border-slate-700 pt-2">
+                  {jobs.length === 0 && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 px-1">No jobs found for this customer.</p>
+                  )}
+                  {jobs.map((job) => {
+                    const linkedInvoice = job.invoice_id ? invoicesById.get(job.invoice_id) : null;
+                    const balance = linkedInvoice ? Number(linkedInvoice.amount_due || 0) : null;
+                    const payable = !!linkedInvoice && balance > 0;
+                    const isSelected = payable && formData.invoice_id && parseInt(formData.invoice_id, 10) === linkedInvoice.id;
+                    return (
+                      <button
+                        type="button"
+                        key={job.id}
+                        disabled={!payable}
+                        onClick={() => payable && setFormData((prev) => ({ ...prev, invoice_id: isSelected ? '' : String(linkedInvoice.id) }))}
+                        className={`w-full flex items-center justify-between rounded-lg px-3 py-2 border text-xs transition-colors ${
+                          !payable
+                            ? 'bg-slate-50 border-slate-200 dark:bg-slate-900/40 dark:border-slate-700 cursor-default'
+                            : isSelected
+                              ? 'bg-emerald-50 border-emerald-400 dark:bg-emerald-900/20 dark:border-emerald-600'
+                              : 'bg-white border-slate-200 dark:bg-slate-800 dark:border-slate-600 hover:border-indigo-300'
+                        }`}
+                      >
+                        <div className="text-left">
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">{job.job_number}</span>
+                          {job.title && <span className="text-slate-500 dark:text-slate-400 ml-1.5">{job.title}</span>}
+                          <div className="text-slate-400 dark:text-slate-500 capitalize">{job.status.replace('_', ' ')}</div>
+                        </div>
+                        <div className="text-right">
+                          {!linkedInvoice ? (
+                            <span className="text-slate-400 dark:text-slate-500">Not invoiced yet</span>
+                          ) : balance <= 0 ? (
+                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Paid</span>
+                          ) : (
+                            <>
+                              <span className="text-amber-600 dark:text-amber-400 font-semibold">{formatPKR(balance)}</span>
+                              {isSelected && <span className="ml-2 text-emerald-600 dark:text-emerald-400">Selected</span>}
+                            </>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Linked Job - the selected invoice's job reference, title and
+              outstanding amount, so it's clear exactly what this payment is
+              for (see SUG-02). Invoices without a linked job (walk-through/
+              manual) simply don't show this card. */}
+          {selectedInvoice?.job_number && (
+            <div className="flex items-start gap-2.5 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-700 rounded-lg p-3">
+              <Briefcase size={16} className="text-indigo-600 dark:text-indigo-400 mt-0.5 flex-shrink-0" />
+              <div className="text-xs text-indigo-700 dark:text-indigo-300">
+                <p className="font-semibold">
+                  Job: {selectedInvoice.job_number}{selectedInvoice.job_title ? ` — ${selectedInvoice.job_title}` : ''}
+                </p>
+                <p>Outstanding on this invoice: {formatPKR(selectedInvoice.amount_due)}</p>
+              </div>
             </div>
           )}
 
@@ -493,15 +619,15 @@ const PaymentModal = ({
               </div>
             </div>
 
-            {/* Notes */}
+            {/* Purpose / Description */}
             <div>
-              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Notes</label>
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Purpose / Description</label>
               <input
                 type="text"
                 value={formData.notes}
                 onChange={(e) => setFormData((prev) => ({ ...prev, notes: e.target.value }))}
                 className="w-full px-4 py-3 border-2 border-slate-300 dark:border-slate-600 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent dark:bg-slate-800 dark:text-white transition-all duration-200"
-                placeholder="Add notes..."
+                placeholder="What is this payment for? e.g. Advance for printing job, Settling invoice balance"
                 disabled={isSubmitting}
               />
             </div>

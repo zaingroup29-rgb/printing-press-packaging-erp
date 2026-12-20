@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Plus, Search, Factory, Clock, CheckCircle, PauseCircle, XCircle, Loader2, ChevronRight, X, Archive } from 'lucide-react';
+import { Plus, Search, Factory, Clock, CheckCircle, PauseCircle, XCircle, Loader2, X, Archive, Eye, Edit2, Trash2, PlayCircle } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Modal from '../components/ui/Modal';
@@ -9,6 +9,10 @@ import Select from '../components/ui/Select';
 import { jobService } from '../services/jobService';
 import { customerService } from '../services/customerService';
 import { operationService } from '../services/productionService';
+import { useToast } from '../components/ui/ToastProvider';
+import { useConfirm } from '../components/ui/ConfirmProvider';
+import { useAuthStore } from '../store/authStore';
+import { canMutate } from '../utils/permissions';
 
 // Item 31: "" (Active Jobs, the default) deliberately excludes Invoiced jobs
 // on the backend (see job.repository.js search()) - pick "Invoiced/Closed"
@@ -112,6 +116,10 @@ const CustomerPicker = ({ value, onChange }) => {
 const Jobs = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const role = useAuthStore((s) => s.user?.role);
+  const canEdit = canMutate(role);
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -119,6 +127,7 @@ const Jobs = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [editingJobId, setEditingJobId] = useState(null);
   const [formData, setFormData] = useState({
     customer: null,
     title: '',
@@ -215,7 +224,7 @@ const Jobs = () => {
       }
       setCreating(true);
       setFormError('');
-      await jobService.create({
+      const payload = {
         customer_id: formData.customer.id,
         title: formData.title.trim(),
         description: formData.description || undefined,
@@ -225,15 +234,75 @@ const Jobs = () => {
         due_date: formData.due_date || null,
         notes: formData.notes || undefined,
         operation_ids: formData.operation_ids
-      });
+      };
+      if (editingJobId) {
+        await jobService.update(editingJobId, payload);
+        toast.success('Job updated');
+      } else {
+        await jobService.create(payload);
+        toast.success('Job created');
+      }
       setShowAddModal(false);
+      setEditingJobId(null);
       resetForm();
       fetchJobs();
     } catch (err) {
-      console.error('Failed to create job:', err);
-      setFormError(err?.response?.data?.message || 'Failed to create job');
+      console.error('Failed to save job:', err);
+      setFormError(err?.response?.data?.message || 'Failed to save job');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const toDateInputValue = (value) => {
+    if (!value) return '';
+    const date = new Date(value);
+    return isNaN(date.getTime()) ? '' : date.toISOString().split('T')[0];
+  };
+
+  const openEditJob = (job) => {
+    setEditingJobId(job.id);
+    setFormData({
+      customer: { id: job.customer_id, business_name: job.customer_name || job.business_name, name: job.customer_name },
+      title: job.title || '',
+      description: job.description || '',
+      quantity: job.quantity ?? '',
+      specifications: job.specifications || '',
+      job_date: toDateInputValue(job.job_date) || new Date().toISOString().split('T')[0],
+      due_date: toDateInputValue(job.due_date),
+      notes: job.notes || '',
+      operation_ids: []
+    });
+    setFormError('');
+    setShowAddModal(true);
+  };
+
+  const handleDeleteJob = async (job) => {
+    const ok = await confirm({
+      title: 'Delete job?',
+      message: `Delete ${job.job_number}? This cannot be undone.`,
+      confirmText: 'Delete',
+      cancelText: 'Cancel'
+    });
+    if (!ok) return;
+    try {
+      await jobService.delete(job.id);
+      toast.success('Job deleted');
+      fetchJobs();
+    } catch (err) {
+      console.error('Failed to delete job:', err);
+      toast.error(err?.response?.data?.message || 'Failed to delete job');
+    }
+  };
+
+  const handleStartJob = async (job) => {
+    try {
+      await jobService.update(job.id, { status: 'in_progress' });
+      toast.success('Job started');
+      navigate(`/jobs/${job.id}`);
+    } catch (err) {
+      console.error('Failed to start job:', err);
+      toast.error(err?.response?.data?.message || 'Failed to start job');
     }
   };
 
@@ -256,18 +325,21 @@ const Jobs = () => {
           <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Jobs</h1>
           <p className="text-slate-600 dark:text-slate-400 mt-2">Track production jobs from start to finish</p>
         </div>
-        <Button
-          variant="primary"
-          size="md"
-          className="flex items-center gap-2"
-          onClick={() => {
-            resetForm();
-            setShowAddModal(true);
-          }}
-        >
-          <Plus size={20} />
-          New Job
-        </Button>
+        {canEdit && (
+          <Button
+            variant="primary"
+            size="md"
+            className="flex items-center gap-2"
+            onClick={() => {
+              resetForm();
+              setEditingJobId(null);
+              setShowAddModal(true);
+            }}
+          >
+            <Plus size={20} />
+            New Job
+          </Button>
+        )}
       </motion.div>
 
       <motion.div
@@ -314,7 +386,7 @@ const Jobs = () => {
                 <th className="table-header text-left">Job Date</th>
                 <th className="table-header text-left">Due Date</th>
                 <th className="table-header text-left">Status</th>
-                <th className="table-header text-center">Open</th>
+                <th className="table-header text-center">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -343,8 +415,7 @@ const Jobs = () => {
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       transition={{ delay: Math.min(idx * 0.02, 0.2) }}
-                      className="border-b border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors duration-200 cursor-pointer"
-                      onClick={() => navigate(`/jobs/${job.id}`)}
+                      className="border-b border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors duration-200"
                     >
                       <td className="table-cell font-medium text-slate-900 dark:text-white">{job.job_number}</td>
                       <td className="table-cell text-slate-900 dark:text-white max-w-xs truncate">
@@ -361,8 +432,43 @@ const Jobs = () => {
                           {badge.label}
                         </span>
                       </td>
-                      <td className="table-cell text-center">
-                        <ChevronRight size={18} className="inline text-slate-400" />
+                      <td className="table-cell">
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            onClick={() => navigate(`/jobs/${job.id}`)}
+                            title="View"
+                            className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                          >
+                            <Eye size={16} className="text-slate-600 dark:text-slate-400" />
+                          </button>
+                          {canEdit && (
+                            <>
+                              <button
+                                onClick={() => openEditJob(job)}
+                                title="Edit"
+                                className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                              >
+                                <Edit2 size={16} className="text-blue-600 dark:text-blue-400" />
+                              </button>
+                              {job.status === 'pending' && (
+                                <button
+                                  onClick={() => handleStartJob(job)}
+                                  title="Start Job"
+                                  className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                                >
+                                  <PlayCircle size={16} className="text-emerald-600 dark:text-emerald-400" />
+                                </button>
+                              )}
+                              <button
+                                onClick={() => handleDeleteJob(job)}
+                                title="Delete"
+                                className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                              >
+                                <Trash2 size={16} className="text-red-600 dark:text-red-400" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </motion.tr>
                   );
@@ -375,8 +481,8 @@ const Jobs = () => {
 
       <Modal
         isOpen={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        title="New Job"
+        onClose={() => { setShowAddModal(false); setEditingJobId(null); }}
+        title={editingJobId ? 'Edit Job' : 'New Job'}
       >
         <div className="space-y-4">
           <div>
@@ -502,12 +608,12 @@ const Jobs = () => {
           )}
 
           <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 dark:border-slate-700 sm:flex-row sm:justify-end">
-            <Button variant="secondary" onClick={() => setShowAddModal(false)} className="w-full sm:w-auto">
+            <Button variant="secondary" onClick={() => { setShowAddModal(false); setEditingJobId(null); }} className="w-full sm:w-auto">
               Cancel
             </Button>
             <Button variant="primary" onClick={handleCreateJob} disabled={creating} className="w-full sm:w-auto">
               <Plus size={16} className="mr-2" />
-              {creating ? 'Creating...' : 'Create Job'}
+              {creating ? 'Saving...' : editingJobId ? 'Update Job' : 'Create Job'}
             </Button>
           </div>
         </div>

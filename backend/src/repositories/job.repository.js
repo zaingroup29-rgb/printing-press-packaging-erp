@@ -10,6 +10,14 @@ export class JobRepository extends BaseRepository {
     return this.db.prepare(query).get(jobNumber);
   }
 
+  // Jobs link to the one invoice they were billed on (jobs.invoice_id), not
+  // the other way around - this is how an invoice (and, through it, a
+  // payment) can be traced back to the job it belongs to.
+  findByInvoiceId(invoiceId) {
+    const query = 'SELECT * FROM jobs WHERE invoice_id = ? AND deleted_at IS NULL';
+    return this.db.prepare(query).get(invoiceId);
+  }
+
   async search(options = {}) {
     const { limit = 100, offset = 0, status = '', customerId = null, term = '', unbilled = false, includeInvoiced = false } = options;
 

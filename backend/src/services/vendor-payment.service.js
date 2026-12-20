@@ -1,6 +1,7 @@
 import { VendorPaymentRepository } from '../repositories/vendor-payment.repository.js';
 import { PartnerRepository } from '../repositories/partner.repository.js';
 import { OutsourcedTransactionRepository } from '../repositories/outsourced-transaction.repository.js';
+import { MaterialPurchaseRepository } from '../repositories/material-purchase.repository.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import logger from '../config/logger.js';
 
@@ -9,6 +10,7 @@ export class VendorPaymentService {
     this.paymentRepository = new VendorPaymentRepository();
     this.partnerRepository = new PartnerRepository();
     this.transactionRepository = new OutsourcedTransactionRepository();
+    this.purchaseRepository = new MaterialPurchaseRepository();
   }
 
   // One payment is one ledger entry against the partner's running balance -
@@ -39,12 +41,24 @@ export class VendorPaymentService {
       }
     }
 
+    // SUG-01: same idea as outsourced_transaction_id above - optionally tie
+    // the payment to the specific material purchase it settles, so it's
+    // clear exactly what a vendor payment was for.
+    if (data.material_purchase_id) {
+      const purchase = await this.purchaseRepository.findById(data.material_purchase_id);
+      if (!purchase) throw new NotFoundError('Material purchase');
+      if (purchase.partner_id !== data.partner_id) {
+        throw new ValidationError('This material purchase belongs to a different partner');
+      }
+    }
+
     const paymentNumber = await this.paymentRepository.getNextPaymentNumber();
 
     const payment = await this.paymentRepository.create({
       payment_number: paymentNumber,
       partner_id: data.partner_id,
       outsourced_transaction_id: data.outsourced_transaction_id || null,
+      material_purchase_id: data.material_purchase_id || null,
       amount,
       payment_date: data.payment_date,
       payment_method: data.payment_method || 'cash',
@@ -67,11 +81,53 @@ export class VendorPaymentService {
     return this.paymentRepository.search(options);
   }
 
+  // The vendor ledger balance is computed on the fly from live rows
+  // (see reports.service.getVendorLedger), not stored - so unlike a material
+  // purchase's stock impact, changing amount/partner/date here needs no
+  // separate recompute step, just validation.
   async updatePayment(id, data) {
     const payment = await this.paymentRepository.findById(id);
     if (!payment) throw new NotFoundError('Vendor payment');
 
     const updateData = {};
+
+    if (data.partner_id !== undefined) {
+      const partner = await this.partnerRepository.findById(data.partner_id);
+      if (!partner) throw new NotFoundError('Partner');
+      updateData.partner_id = data.partner_id;
+    }
+
+    if (data.amount !== undefined) {
+      const amount = Number(data.amount);
+      if (!(amount > 0)) throw new ValidationError('Amount must be greater than zero');
+      updateData.amount = amount;
+    }
+
+    if (data.outsourced_transaction_id !== undefined) {
+      if (data.outsourced_transaction_id) {
+        const transaction = await this.transactionRepository.findById(data.outsourced_transaction_id);
+        if (!transaction) throw new NotFoundError('Outsourced transaction');
+        const effectivePartnerId = data.partner_id !== undefined ? data.partner_id : payment.partner_id;
+        if (transaction.partner_id !== effectivePartnerId) {
+          throw new ValidationError('This outsourced transaction belongs to a different partner');
+        }
+      }
+      updateData.outsourced_transaction_id = data.outsourced_transaction_id;
+    }
+
+    if (data.material_purchase_id !== undefined) {
+      if (data.material_purchase_id) {
+        const purchase = await this.purchaseRepository.findById(data.material_purchase_id);
+        if (!purchase) throw new NotFoundError('Material purchase');
+        const effectivePartnerId = data.partner_id !== undefined ? data.partner_id : payment.partner_id;
+        if (purchase.partner_id !== effectivePartnerId) {
+          throw new ValidationError('This material purchase belongs to a different partner');
+        }
+      }
+      updateData.material_purchase_id = data.material_purchase_id;
+    }
+
+    if (data.payment_date !== undefined) updateData.payment_date = data.payment_date;
     if (data.payment_method !== undefined) updateData.payment_method = data.payment_method;
     if (data.reference_number !== undefined) updateData.reference_number = data.reference_number;
     if (data.notes !== undefined) updateData.notes = data.notes;

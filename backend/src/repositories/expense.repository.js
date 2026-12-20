@@ -26,7 +26,7 @@ export class ExpenseRepository extends BaseRepository {
   getStats() {
     const query = `
       SELECT
-        COALESCE(SUM(amount), 0) as totalExpenses,
+        COALESCE(SUM(CASE WHEN status = 'approved' THEN amount ELSE 0 END), 0) as totalExpenses,
         SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approvedCount,
         SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pendingCount,
         COUNT(*) as totalCount

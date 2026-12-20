@@ -7,8 +7,12 @@ import Modal from "../components/ui/Modal";
 import Select from "../components/ui/Select";
 import expenseService from "../services/expenseService";
 import { machineService } from "../services/productionService";
+import { useAuthStore } from "../store/authStore";
+import { canMutate } from "../utils/permissions";
 
 const Expenses = () => {
+  const role = useAuthStore((s) => s.user?.role);
+  const canEdit = canMutate(role);
   const [searchTerm, setSearchTerm] = useState("");
   const [dateRange, setDateRange] = useState({
     startDate: "",
@@ -227,7 +231,9 @@ const Expenses = () => {
           // Set default stats if API fails - calculate from local expenses
           const approved = expensesData.filter(e => e.status === 'approved').length;
           const pending = expensesData.filter(e => e.status === 'pending').length;
-          const total = expensesData.reduce((sum, e) => sum + (e.amount || 0), 0);
+          const total = expensesData
+            .filter(e => e.status === 'approved')
+            .reduce((sum, e) => sum + (e.amount || 0), 0);
 
           const calculatedStats = {
             totalExpenses: total,
@@ -335,7 +341,9 @@ const Expenses = () => {
       // Set default stats if API fails - calculate from local expenses
       const approved = expenses.filter(e => e.status === 'approved').length;
       const pending = expenses.filter(e => e.status === 'pending').length;
-      const total = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+      const total = expenses
+        .filter(e => e.status === 'approved')
+        .reduce((sum, e) => sum + (e.amount || 0), 0);
       
       const calculatedStats = {
         totalExpenses: total,
@@ -695,15 +703,17 @@ const Expenses = () => {
           <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Expenses</h1>
           <p className="text-slate-600 dark:text-slate-400 mt-2">Track and manage business expenses</p>
         </div>
-        <Button 
-          variant="primary" 
-          size="md" 
-          className="flex items-center gap-2"
-          onClick={() => setShowAddModal(true)}
-        >
-          <Plus size={20} />
-          Add Expense
-        </Button>
+        {canEdit && (
+          <Button
+            variant="primary"
+            size="md"
+            className="flex items-center gap-2"
+            onClick={() => setShowAddModal(true)}
+          >
+            <Plus size={20} />
+            Add Expense
+          </Button>
+        )}
       </motion.div>
 
       {/* Summary Cards */}
@@ -940,31 +950,35 @@ const Expenses = () => {
                     </td>
                     <td className="table-cell text-center">
                       <div className="flex items-center justify-center gap-2">
-                        <button
-                          onClick={() => handleStatusToggle(expense)}
-                          className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors duration-200"
-                          title={expense.status === 'approved' ? 'Mark as pending' : 'Mark as approved'}
-                        >
-                          {expense.status === 'approved' ? (
-                            <CheckCircle size={18} className="text-green-600 dark:text-green-400" />
-                          ) : (
-                            <Clock size={18} className="text-amber-600 dark:text-amber-400" />
-                          )}
-                        </button>
-                        <button
-                          onClick={() => openEditModal(expense)}
-                          className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors duration-200"
-                          title="Edit expense"
-                        >
-                          <Edit2 size={18} className="text-blue-600 dark:text-blue-400" />
-                        </button>
-                        <button
-                          onClick={() => openDeleteModal(expense)}
-                          className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors duration-200"
-                          title="Delete expense"
-                        >
-                          <Trash2 size={18} className="text-red-600 dark:text-red-400" />
-                        </button>
+                        {canEdit && (
+                          <>
+                            <button
+                              onClick={() => handleStatusToggle(expense)}
+                              className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors duration-200"
+                              title={expense.status === 'approved' ? 'Mark as pending' : 'Mark as approved'}
+                            >
+                              {expense.status === 'approved' ? (
+                                <CheckCircle size={18} className="text-green-600 dark:text-green-400" />
+                              ) : (
+                                <Clock size={18} className="text-amber-600 dark:text-amber-400" />
+                              )}
+                            </button>
+                            <button
+                              onClick={() => openEditModal(expense)}
+                              className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors duration-200"
+                              title="Edit expense"
+                            >
+                              <Edit2 size={18} className="text-blue-600 dark:text-blue-400" />
+                            </button>
+                            <button
+                              onClick={() => openDeleteModal(expense)}
+                              className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors duration-200"
+                              title="Delete expense"
+                            >
+                              <Trash2 size={18} className="text-red-600 dark:text-red-400" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </motion.tr>

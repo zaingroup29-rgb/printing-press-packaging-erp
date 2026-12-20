@@ -15,11 +15,15 @@ import { ledgerEntryAPI } from '../api/services';
 import { sanitizeNameInput, sanitizePhoneInput, sanitizeIdNumberInput } from '../utils/inputSanitize';
 import { useToast } from '../components/ui/ToastProvider';
 import { useConfirm } from '../components/ui/ConfirmProvider';
+import { useAuthStore } from '../store/authStore';
+import { canMutate } from '../utils/permissions';
 
 const Customers = () => {
   const navigate = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
+  const role = useAuthStore((s) => s.user?.role);
+  const canEdit = canMutate(role);
   const [searchTerm, setSearchTerm] = useState('');
   const [customers, setCustomers] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
@@ -469,15 +473,17 @@ const Customers = () => {
           <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Customers</h1>
           <p className="text-slate-600 dark:text-slate-400 mt-2">Manage your customer accounts and credit limits</p>
         </div>
-        <Button 
-          variant="primary" 
-          size="lg" 
-          className="flex items-center gap-2"
-          onClick={() => setShowAddModal(true)}
-        >
-          <Plus size={20} />
-          Add Customer
-        </Button>
+        {canEdit && (
+          <Button
+            variant="primary"
+            size="lg"
+            className="flex items-center gap-2"
+            onClick={() => setShowAddModal(true)}
+          >
+            <Plus size={20} />
+            Add Customer
+          </Button>
+        )}
       </motion.div>
 
       {/* Search */}
@@ -602,27 +608,37 @@ const Customers = () => {
                             </button>
                           }
                         >
-                          <DropdownItem onClick={() => openCreateJobForCustomer(customer)}>
-                            Create Job
-                          </DropdownItem>
-                          <DropdownItem onClick={() => openCreateInvoiceForCustomer(customer)}>
-                            Create Invoice
-                          </DropdownItem>
+                          {canEdit && (
+                            <DropdownItem onClick={() => openCreateJobForCustomer(customer)}>
+                              Create Job
+                            </DropdownItem>
+                          )}
+                          {canEdit && (
+                            <DropdownItem onClick={() => openCreateInvoiceForCustomer(customer)}>
+                              Create Invoice
+                            </DropdownItem>
+                          )}
                           <DropdownItem onClick={() => openCustomerStatement(customer)}>
                             Customer Statement
                           </DropdownItem>
-                          <DropdownItem onClick={() => openLedgerAdjustmentModal(customer)}>
-                            Ledger Adjustment
-                          </DropdownItem>
-                          <DropdownItem onClick={() => handleEditCustomer(customer)}>
-                            Edit Customer
-                          </DropdownItem>
+                          {canMutate(role, ['admin', 'manager', 'accountant']) && (
+                            <DropdownItem onClick={() => openLedgerAdjustmentModal(customer)}>
+                              Ledger Adjustment
+                            </DropdownItem>
+                          )}
+                          {canEdit && (
+                            <DropdownItem onClick={() => handleEditCustomer(customer)}>
+                              Edit Customer
+                            </DropdownItem>
+                          )}
                           <DropdownItem onClick={() => handleDisplayDetails(customer)}>
                             Display Details
                           </DropdownItem>
-                          <DropdownItem onClick={() => handleDeleteCustomer(customer)} className="text-red-600 dark:text-red-400">
-                            Delete Customer
-                          </DropdownItem>
+                          {canEdit && (
+                            <DropdownItem onClick={() => handleDeleteCustomer(customer)} className="text-red-600 dark:text-red-400">
+                              Delete Customer
+                            </DropdownItem>
+                          )}
                         </Dropdown>
                       </div>
                     </td>

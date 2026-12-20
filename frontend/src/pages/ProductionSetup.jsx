@@ -11,7 +11,7 @@ import {
   partnerService,
   materialService
 } from '../services/productionService';
-import { materialPurchaseService, vendorPaymentService } from '../services/inventoryService';
+import { materialPurchaseService, vendorPaymentService, outsourcedTransactionService } from '../services/inventoryService';
 
 const loadPartnerOptions = async () => {
   const res = await partnerService.getAll({ limit: 500 });
@@ -31,6 +31,24 @@ const loadActivePartnerOptions = async () => {
 const loadMaterialOptions = async () => {
   const res = await materialService.getAll({ limit: 500 });
   return (res.data || []).map((m) => ({ value: m.id, label: `${m.name} (${m.material_code})` }));
+};
+
+// SUG-01: let a vendor payment optionally point at the specific purchase or
+// outsourced-work charge it settles, instead of only the vendor as a whole.
+const loadMaterialPurchaseOptions = async () => {
+  const res = await materialPurchaseService.getAll({ limit: 500 });
+  return (res.data || []).map((p) => ({
+    value: p.id,
+    label: `${p.purchase_number} - ${p.material_name || 'Material'} (PKR ${Number(p.total_amount || 0).toLocaleString()})`
+  }));
+};
+
+const loadOutsourcedTransactionOptions = async () => {
+  const res = await outsourcedTransactionService.getAll({ limit: 500 });
+  return (res.data || []).map((t) => ({
+    value: t.id,
+    label: `${t.transaction_number} - Processing PKR ${Number(t.processing_charges || 0).toLocaleString()}`
+  }));
 };
 
 const STATUS_OPTIONS = [
@@ -123,7 +141,7 @@ const TABS = [
       { key: 'status', label: 'Status' }
     ],
     fields: [
-      { name: 'name', label: 'Name', type: 'text', required: true },
+      { name: 'name', label: 'Name', type: 'text', required: true, rejectNumericOnly: true },
       {
         name: 'partner_type', label: 'Type', type: 'select', default: 'material_vendor',
         options: [
@@ -155,9 +173,9 @@ const TABS = [
       { key: 'status', label: 'Status' }
     ],
     fields: [
-      { name: 'name', label: 'Name', type: 'text', required: true },
+      { name: 'name', label: 'Name', type: 'text', required: true, rejectNumericOnly: true },
       {
-        name: 'category', label: 'Category', type: 'select', default: 'paper',
+        name: 'category', label: 'Category', type: 'select', default: 'paper', required: true,
         options: [
           { value: 'paper', label: 'Paper' },
           { value: 'sticker', label: 'Sticker' },
@@ -166,10 +184,10 @@ const TABS = [
           { value: 'other', label: 'Other' }
         ]
       },
-      { name: 'gsm', label: 'GSM', type: 'text' },
-      { name: 'size', label: 'Size', type: 'text' },
+      { name: 'gsm', label: 'GSM', type: 'text', required: true },
+      { name: 'size', label: 'Size', type: 'text', required: true },
       { name: 'unit', label: 'Unit', type: 'text', default: 'pcs' },
-      { name: 'reorder_level', label: 'Reorder Level', type: 'number', default: 0 },
+      { name: 'reorder_level', label: 'Reorder Level', type: 'number', required: true, default: 0 },
       { name: 'status', label: 'Status', type: 'select', options: STATUS_OPTIONS, default: 'active' },
       { name: 'notes', label: 'Notes', type: 'textarea' }
     ]
@@ -179,6 +197,7 @@ const TABS = [
     label: 'Material Purchases',
     icon: ShoppingCart,
     service: materialPurchaseService,
+    allowedRoles: ['admin', 'manager', 'accountant'],
     columns: [
       { key: 'purchase_number', label: 'Purchase #' },
       { key: 'partner_name', label: 'Vendor' },
@@ -204,11 +223,16 @@ const TABS = [
     label: 'Vendor Payments',
     icon: Wallet,
     service: vendorPaymentService,
+    allowedRoles: ['admin', 'manager', 'accountant'],
     columns: [
       { key: 'payment_number', label: 'Payment #' },
       { key: 'partner_name', label: 'Vendor' },
       { key: 'amount', label: 'Amount' },
       { key: 'payment_method', label: 'Method' },
+      {
+        key: 'linked_to', label: 'Linked To',
+        render: (i) => i.material_purchase_number || i.outsourced_transaction_number || '-'
+      },
       { key: 'payment_date', label: 'Date', render: (i) => new Date(i.payment_date).toLocaleDateString() }
     ],
     fields: [
@@ -226,8 +250,22 @@ const TABS = [
           { value: 'other', label: 'Other' }
         ]
       },
-      { name: 'reference_number', label: 'Reference # (optional)', type: 'text' },
-      { name: 'notes', label: 'Notes', type: 'textarea' }
+      {
+        name: 'material_purchase_id', label: 'Settles Material Purchase (optional)', type: 'asyncSelect', numeric: true,
+        placeholder: 'Link this payment to a purchase...', optionsLoader: loadMaterialPurchaseOptions
+      },
+      {
+        name: 'outsourced_transaction_id', label: 'Settles Outsourced-Work Charge (optional)', type: 'asyncSelect', numeric: true,
+        placeholder: 'Link this payment to an outsourced job...', optionsLoader: loadOutsourcedTransactionOptions
+      },
+      {
+        name: 'reference_number', label: 'Reference Number (optional)', type: 'text',
+        placeholder: 'Cheque no., bank transaction ID, or receipt #'
+      },
+      {
+        name: 'notes', label: 'Purpose / Reason for Payment', type: 'textarea', required: true,
+        placeholder: 'Why is this payment being made? e.g. "Advance against PO #123", "Settling outstanding balance for March"'
+      }
     ]
   },
   {
@@ -281,6 +319,7 @@ const ProductionSetup = () => {
           service={active.service}
           fields={active.fields}
           columns={active.columns}
+          allowedRoles={active.allowedRoles}
         />
       )}
     </div>

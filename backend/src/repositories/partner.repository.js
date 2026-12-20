@@ -19,7 +19,7 @@ export class PartnerRepository extends BaseRepository {
         SELECT * FROM partners
         WHERE deleted_at IS NULL
           AND (name LIKE ? OR partner_code LIKE ?)
-        ORDER BY name ASC
+        ORDER BY created_at DESC
         LIMIT ? OFFSET ?
       `;
       return this.db.prepare(query).all(searchTerm, searchTerm, limit, offset);
@@ -28,7 +28,7 @@ export class PartnerRepository extends BaseRepository {
     const query = `
       SELECT * FROM partners
       WHERE deleted_at IS NULL
-      ORDER BY name ASC
+      ORDER BY created_at DESC
       LIMIT ? OFFSET ?
     `;
     return this.db.prepare(query).all(limit, offset);

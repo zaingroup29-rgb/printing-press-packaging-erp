@@ -22,9 +22,12 @@ export class VendorPaymentRepository extends BaseRepository {
     }
 
     const query = `
-      SELECT vp.*, p.name as partner_name
+      SELECT vp.*, p.name as partner_name, mp.purchase_number as material_purchase_number,
+        ot.transaction_number as outsourced_transaction_number
       FROM vendor_payments vp
       JOIN partners p ON p.id = vp.partner_id
+      LEFT JOIN material_purchases mp ON mp.id = vp.material_purchase_id
+      LEFT JOIN outsourced_transactions ot ON ot.id = vp.outsourced_transaction_id
       WHERE ${conditions.join(' AND ')}
       ORDER BY vp.payment_date DESC, vp.id DESC
       LIMIT ? OFFSET ?
